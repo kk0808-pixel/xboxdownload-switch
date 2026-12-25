@@ -1,0 +1,189 @@
+#!/bin/sh
+# LAN-only one-click switch for Zachery-Liu's Xbox download assistant plugin.
+# This helper only calls the installed /etc/init.d/xboxdownload_openwrt service.
+
+# uhttpd CGI environments can have a minimal PATH; nft lives in /usr/sbin.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+INIT=/etc/init.d/xboxdownload_openwrt
+KEYFILE=/etc/xboxswitch.key
+RUNDIR=/var/run/xboxdownload_openwrt
+LOCKFILE=/var/lock/xboxswitch.lock
+NFT=/usr/sbin/nft
+UCI_PKG=xboxdownload_openwrt
+UCI_SECTION=main
+
+respond() {
+	code=$1
+	json=$2
+	case "$code" in
+		200) reason='200 OK' ;;
+		400) reason='400 Bad Request' ;;
+		401) reason='401 Unauthorized' ;;
+		405) reason='405 Method Not Allowed' ;;
+		500) reason='500 Internal Server Error' ;;
+		503) reason='503 Service Unavailable' ;;
+		*) reason='200 OK' ;;
+	esac
+	printf 'Status: %s\r\n' "$reason"
+	printf 'Content-Type: application/json; charset=utf-8\r\n'
+	printf 'Cache-Control: no-store, no-cache, must-revalidate\r\n'
+	printf 'Pragma: no-cache\r\n'
+	printf 'X-Content-Type-Options: nosniff\r\n'
+	printf '\r\n'
+	printf '%s\n' "$json"
+	exit 0
+}
+
+fail() {
+	respond "$1" "$2"
+}
+
+query_get() {
+	name=$1
+	printf '%s' "${QUERY_STRING:-}" | tr '&' '\n' | sed -n "s/^${name}=//p" | head -n 1
+}
+
+is_running() {
+	[ -x "$INIT" ] || return 1
+	inst=$(cat "$RUNDIR/instance" 2>/dev/null) || return 1
+	ready=$(cat "$RUNDIR/ready" 2>/dev/null) || return 1
+	[ -n "$inst" ] && [ "$inst" = "$ready" ] || return 1
+	[ -x "$NFT" ] || NFT=nft
+	command -v "$NFT" >/dev/null 2>&1 || return 1
+	"$NFT" list chain ip xboxdownload_openwrt select_xbox >/dev/null 2>&1
+}
+
+is_enabled() {
+	[ "$(uci -q get "$UCI_PKG.$UCI_SECTION.enabled" 2>/dev/null)" = 1 ]
+}
+
+set_enabled() {
+	uci -q set "$UCI_PKG.$UCI_SECTION.enabled=$1" || return 1
+	uci -q commit "$UCI_PKG" || return 1
+}
+
+state_json() {
+	if is_running; then
+		printf '{"ok":true,"running":true,"enabled":true,"state":"running","service":"xboxdownload_openwrt"}'
+	elif is_enabled; then
+		printf '{"ok":true,"running":false,"enabled":true,"state":"starting","service":"xboxdownload_openwrt"}'
+	else
+		printf '{"ok":true,"running":false,"enabled":false,"state":"stopped","service":"xboxdownload_openwrt"}'
+	fi
+}
+
+wait_running() {
+	limit=$1
+	i=0
+	while [ "$i" -lt "$limit" ]; do
+		is_running && return 0
+		[ -s "$RUNDIR/error" ] && return 1
+		i=$((i + 1))
+		sleep 1
+	done
+	return 1
+}
+
+wait_stopped() {
+	limit=$1
+	i=0
+	while [ "$i" -lt "$limit" ]; do
+		is_running || return 0
+		i=$((i + 1))
+		sleep 1
+	done
+	return 1
+}
+
+action=$(query_get action)
+[ -n "$action" ] || action=status
+
+case "$action" in
+	status|start|stop|toggle|restart) ;;
+	*) fail 400 '{"ok":false,"message":"不支持的操作"}' ;;
+esac
+
+if [ ! -x "$INIT" ]; then
+	fail 503 '{"ok":false,"running":false,"state":"unavailable","message":"未检测到 Xbox 下载助手插件，请先安装现成插件"}'
+fi
+
+supplied=${HTTP_X_AUTH_KEY:-}
+[ -n "$supplied" ] || supplied=$(query_get key)
+
+if [ ! -r "$KEYFILE" ] || [ ! -s "$KEYFILE" ]; then
+	fail 503 '{"ok":false,"message":"访问密钥未初始化，请重新安装 Xbox 开关"}'
+fi
+expected=$(tr -d '\r\n' < "$KEYFILE" 2>/dev/null)
+supplied=$(printf '%s' "$supplied" | tr -d '\r\n')
+if [ -z "$expected" ] || [ "$supplied" != "$expected" ]; then
+	fail 401 '{"ok":false,"error":"invalid_key","message":"访问密钥不正确"}'
+fi
+
+if [ "$action" = status ]; then
+	respond 200 "$(state_json)"
+fi
+
+method=${REQUEST_METHOD:-GET}
+case "$method" in
+	GET|POST) ;;
+	*) fail 405 '{"ok":false,"message":"请求方式不支持"}' ;;
+esac
+
+command -v flock >/dev/null 2>&1 || fail 503 '{"ok":false,"message":"缺少 flock，请先完成 Xbox 下载助手安装"}'
+exec 9>"$LOCKFILE" 2>/dev/null || fail 500 '{"ok":false,"message":"无法创建切换锁文件"}'
+flock -w 25 9 || fail 503 '{"ok":false,"message":"另一个切换请求正在进行，请稍后再试"}'
+
+case "$action" in
+	toggle)
+		if is_running || is_enabled; then action=stop; else action=start; fi
+		;;
+esac
+
+case "$action" in
+	start)
+		if is_running; then
+			set_enabled 1 || fail 500 '{"ok":false,"running":true,"enabled":false,"state":"running","message":"服务在运行，但写入 enabled=1 失败"}'
+			respond 200 '{"ok":true,"running":true,"enabled":true,"state":"running","message":"Xbox 下载助手已经在运行"}'
+		fi
+		set_enabled 1 || fail 500 '{"ok":false,"running":false,"enabled":false,"state":"stopped","message":"无法写入插件 enabled=1，请检查 UCI 配置"}'
+		"$INIT" start >/dev/null 2>&1
+		rc=$?
+		if [ "$rc" -ne 0 ]; then
+			"$INIT" stop >/dev/null 2>&1
+			set_enabled 0 >/dev/null 2>&1
+			fail 500 '{"ok":false,"running":false,"enabled":false,"state":"stopped","message":"启动命令失败，请先到 LuCI 配置并保存 Xbox 设备"}'
+		fi
+		if wait_running 20; then
+			respond 200 '{"ok":true,"running":true,"enabled":true,"state":"running","message":"已开启 Xbox 下载助手"}'
+		else
+			"$INIT" stop >/dev/null 2>&1
+			set_enabled 0 >/dev/null 2>&1
+			fail 500 '{"ok":false,"running":false,"enabled":false,"state":"stopped","message":"启动未就绪，已自动关闭 enabled 防止冲突；请到 LuCI 查看 Xbox 设备配置或日志"}'
+		fi
+		;;
+	stop)
+		set_enabled 0 || fail 500 '{"ok":false,"running":true,"enabled":true,"state":"running","message":"无法写入插件 enabled=0，请检查 UCI 配置"}'
+		if ! is_running; then
+			respond 200 '{"ok":true,"running":false,"enabled":false,"state":"stopped","message":"Xbox 下载助手已停用"}'
+		fi
+		"$INIT" stop >/dev/null 2>&1
+		if wait_stopped 15; then
+			respond 200 '{"ok":true,"running":false,"enabled":false,"state":"stopped","message":"已停止并禁用自启，规则已撤下"}'
+		else
+			fail 500 '{"ok":false,"running":true,"enabled":false,"state":"running","message":"enabled 已设为0，但停止未完成，请到 Xbox 下载助手页面确认"}'
+		fi
+		;;
+	restart)
+		set_enabled 1 || fail 500 '{"ok":false,"running":false,"enabled":false,"state":"stopped","message":"无法写入插件 enabled=1，请检查 UCI 配置"}'
+		"$INIT" restart >/dev/null 2>&1
+		if wait_running 20; then
+			respond 200 '{"ok":true,"running":true,"enabled":true,"state":"running","message":"已重启 Xbox 下载助手"}'
+		else
+			"$INIT" stop >/dev/null 2>&1
+			set_enabled 0 >/dev/null 2>&1
+			fail 500 '{"ok":false,"running":false,"enabled":false,"state":"stopped","message":"重启未就绪，已自动关闭 enabled；请检查 Xbox 下载助手日志"}'
+		fi
+		;;
+esac

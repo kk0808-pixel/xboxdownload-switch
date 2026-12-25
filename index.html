@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#07130f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Xbox 开关">
+<meta name="format-detection" content="telephone=no">
+<title>Xbox 下载助手开关</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #07130f;
+  --panel: rgba(17, 34, 28, .86);
+  --line: rgba(130, 255, 190, .13);
+  --text: #f2fff8;
+  --muted: #92ab9f;
+  --green: #16c96b;
+  --green-bright: #42f596;
+  --red: #ff5d68;
+  --amber: #ffbd59;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text); }
+body {
+  min-height: 100dvh;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background:
+    radial-gradient(circle at 50% -10%, rgba(25, 190, 104, .24), transparent 42%),
+    radial-gradient(circle at 105% 105%, rgba(39, 139, 104, .13), transparent 38%),
+    var(--bg);
+  padding: calc(22px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom));
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  -webkit-font-smoothing: antialiased;
+}
+button, input { font: inherit; }
+button { -webkit-appearance: none; appearance: none; }
+.shell { width: 100%; max-width: 430px; }
+.brand { display: flex; align-items: center; gap: 11px; margin: 0 4px 22px; }
+.brand-mark {
+  width: 38px; height: 38px; border-radius: 12px;
+  display: grid; place-items: center;
+  background: linear-gradient(145deg, #1ddb78, #0c8e4b);
+  color: #041b10; font-weight: 900; font-size: 21px;
+  box-shadow: 0 8px 24px rgba(18, 201, 105, .25);
+}
+.brand-copy { display: flex; flex-direction: column; gap: 2px; }
+.brand-copy strong { font-size: 17px; letter-spacing: .2px; }
+.brand-copy span { color: var(--muted); font-size: 12px; }
+.card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 30px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, .34), inset 0 1px 0 rgba(255,255,255,.04);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  padding: 28px 24px 24px;
+}
+.hidden { display: none !important; }
+
+/* Pairing */
+.pair { text-align: center; padding: 8px 2px 2px; }
+.pair-icon {
+  width: 64px; height: 64px; margin: 0 auto 18px; border-radius: 21px;
+  background: rgba(22, 201, 107, .11); color: var(--green-bright);
+  display: grid; place-items: center; font-size: 30px;
+  border: 1px solid rgba(66, 245, 150, .16);
+}
+.pair h1 { margin: 0 0 8px; font-size: 23px; letter-spacing: -.2px; }
+.pair p { margin: 0 auto 22px; color: var(--muted); font-size: 14px; line-height: 1.65; max-width: 310px; }
+.pair input {
+  width: 100%; height: 54px; border-radius: 16px;
+  border: 1px solid rgba(255,255,255,.12);
+  background: rgba(0,0,0,.25); color: var(--text);
+  padding: 0 17px; font-size: 17px; outline: none;
+  transition: border-color .18s, box-shadow .18s;
+}
+.pair input::placeholder { color: #60776b; }
+.pair input:focus { border-color: rgba(66,245,150,.55); box-shadow: 0 0 0 4px rgba(22,201,107,.11); }
+.pair .primary {
+  width: 100%; height: 54px; border: 0; border-radius: 16px; margin-top: 12px;
+  color: #031c0f; background: linear-gradient(135deg, #42f596, #13c86d);
+  font-size: 16px; font-weight: 750; cursor: pointer;
+  box-shadow: 0 12px 30px rgba(22, 201, 107, .22);
+}
+.pair .primary:active { transform: scale(.985); }
+
+/* Control */
+.hero { display: flex; flex-direction: column; align-items: center; padding: 2px 0 0; }
+.status-chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 14px; border-radius: 999px;
+  background: rgba(255,255,255,.055); border: 1px solid rgba(255,255,255,.075);
+  color: var(--muted); font-size: 13px; font-weight: 650; letter-spacing: .2px;
+  transition: color .25s, background .25s, border-color .25s;
+}
+.status-chip .dot { width: 8px; height: 8px; border-radius: 50%; background: #6d8177; }
+.status-chip.running { color: #8dffc1; background: rgba(22,201,107,.11); border-color: rgba(66,245,150,.22); }
+.status-chip.running .dot { background: var(--green-bright); box-shadow: 0 0 0 5px rgba(66,245,150,.12), 0 0 18px rgba(66,245,150,.7); animation: pulse 2.2s ease-in-out infinite; }
+.status-chip.stopped { color: #c2d1c9; }
+.status-chip.stopped .dot { background: #81968b; }
+.status-chip.busy { color: #ffd898; background: rgba(255,189,89,.09); border-color: rgba(255,189,89,.2); }
+.status-chip.busy .dot { background: var(--amber); animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.86); } }
+.ring-wrap { position: relative; width: 228px; height: 228px; margin: 24px 0 21px; display: grid; place-items: center; }
+.ring {
+  position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(from 210deg, rgba(255,255,255,.08), rgba(255,255,255,.025));
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.06);
+  transition: background .4s, box-shadow .4s;
+}
+.ring::after {
+  content: ""; position: absolute; inset: 8px; border-radius: 50%;
+  background: radial-gradient(circle at 50% 38%, #153328, #0a1914 68%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.07);
+}
+.ring-wrap.running .ring {
+  background: conic-gradient(from 210deg, #0e9d57, #52ffa5, #16c96b, #0b8c4d, #42f596, #0e9d57);
+  box-shadow: 0 0 50px rgba(22,201,107,.18), inset 0 0 0 1px rgba(255,255,255,.09);
+}
+.ring-wrap.running .ring::after { background: radial-gradient(circle at 50% 36%, #1a4936, #0b2118 69%); }
+.ring-wrap.busy .ring { animation: spin 1.5s linear infinite; background: conic-gradient(from 0deg, rgba(255,189,89,.08), var(--amber), rgba(255,189,89,.08)); }
+@keyframes spin { to { transform: rotate(360deg); } }
+.toggle {
+  position: relative; z-index: 1; width: 188px; height: 188px; border: 0; border-radius: 50%;
+  cursor: pointer; color: #effff6;
+  background: linear-gradient(150deg, rgba(255,255,255,.085), rgba(255,255,255,.025));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.15), 0 16px 34px rgba(0,0,0,.28);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  transition: transform .14s ease, background .3s, box-shadow .3s, opacity .2s;
+  -webkit-user-select: none; user-select: none;
+}
+.toggle:active:not(:disabled) { transform: scale(.965); }
+.toggle:disabled { cursor: wait; opacity: .8; }
+.ring-wrap.running .toggle {
+  background: linear-gradient(150deg, #2ce183, #11bd64 56%, #0a9f55);
+  color: #032013;
+  box-shadow: inset 0 2px 0 rgba(255,255,255,.26), 0 18px 40px rgba(17,193,103,.28);
+}
+.toggle svg { width: 46px; height: 46px; stroke: currentColor; fill: none; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.toggle .label { font-size: 20px; font-weight: 800; letter-spacing: .8px; }
+.toggle .sub { font-size: 11px; opacity: .68; letter-spacing: .4px; }
+.device-name { margin: 0; font-size: 20px; font-weight: 750; letter-spacing: .1px; text-align: center; }
+.device-desc { margin: 7px 0 0; font-size: 13px; line-height: 1.6; color: var(--muted); text-align: center; max-width: 320px; }
+.notice {
+  margin-top: 23px; padding: 13px 15px; border-radius: 16px;
+  background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.065);
+  color: #9fb5a9; font-size: 12px; line-height: 1.7;
+}
+.notice strong { color: #cfe1d7; font-weight: 650; }
+.notice .tips { display: block; margin-top: 3px; }
+.toast {
+  min-height: 20px; margin: 14px 2px 0; text-align: center; font-size: 12px; line-height: 1.6;
+  color: var(--muted); transition: color .2s;
+}
+.toast.error { color: #ff9299; }
+.toast.ok { color: #7df5b4; }
+.footer { display: flex; justify-content: center; align-items: center; gap: 16px; margin-top: 19px; }
+.link-btn {
+  border: 0; background: none; padding: 5px 2px; color: #789185; font-size: 12px; cursor: pointer;
+}
+.link-btn:active { color: #bfe4cf; }
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="brand">
+    <div class="brand-mark" aria-hidden="true">X</div>
+    <div class="brand-copy">
+      <strong>Xbox 下载助手</strong>
+      <span>手机一键开关 · 局域网直连</span>
+    </div>
+  </header>
+
+  <section class="card" id="pairView" aria-labelledby="pair-title">
+    <div class="pair">
+      <div class="pair-icon" aria-hidden="true">⌁</div>
+      <h1 id="pair-title">连接你的路由器</h1>
+      <p>输入访问密钥，连接后可一键开启或停止 Xbox 下载加速。</p>
+      <input id="keyInput" type="password" placeholder="访问密钥" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="访问密钥">
+      <button id="connectBtn" class="primary" type="button">连接</button>
+      <div id="pairMsg" class="toast error" role="alert"></div>
+    </div>
+  </section>
+
+  <section class="card hidden" id="controlView" aria-live="polite">
+    <div class="hero">
+      <div id="statusChip" class="status-chip stopped">
+        <span class="dot"></span><span id="statusText">已停止</span>
+      </div>
+      <div id="ringWrap" class="ring-wrap">
+        <div class="ring" aria-hidden="true"></div>
+        <button id="toggleBtn" class="toggle" type="button" aria-label="一键开启">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5v9"/><path d="M6.7 6.2a8 8 0 1 0 10.6 0"/></svg>
+          <span id="toggleLabel" class="label">一键开启</span>
+          <span id="toggleSub" class="sub">TAP TO START</span>
+        </button>
+      </div>
+      <h2 class="device-name">Xbox 下载助手</h2>
+      <p id="descText" class="device-desc">已停止，点上方按钮开启下载加速。</p>
+    </div>
+    <div class="notice">
+      <strong>使用提示</strong>
+      <span class="tips">开启前请先关闭雷神加速和 PassWall；联机游戏前先在这里点一下关闭下载助手。</span>
+    </div>
+    <div id="toast" class="toast" role="status"></div>
+    <div class="footer">
+      <button class="link-btn" id="refreshBtn" type="button">刷新状态</button>
+      <button class="link-btn" id="forgetBtn" type="button">更换密钥</button>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  'use strict';
+  var API = '/cgi-bin/xboxdl';
+  var STORAGE_KEY = 'xboxdl_switch_key_v1';
+  var key = '';
+  var running = false;
+  var enabled = false;
+  var busy = false;
+  var pollTimer = 0;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function storedKey() {
+    try { return window.localStorage.getItem(STORAGE_KEY) || ''; } catch (e) { return ''; }
+  }
+  function saveKey(v) {
+    try { window.localStorage.setItem(STORAGE_KEY, v); } catch (e) {}
+  }
+  function clearKey() {
+    try { window.localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+  }
+  function request(action, method) {
+    var opts = {
+      method: method || 'GET',
+      cache: 'no-store',
+      headers: { 'X-Auth-Key': key, 'Accept': 'application/json' }
+    };
+    // Pass the LAN access key as a query parameter. Some uhttpd/CGI builds do
+    // not export custom HTTP headers, while query parameters always work.
+    return fetch(API + '?action=' + encodeURIComponent(action) + '&key=' + encodeURIComponent(key), opts).then(function (res) {
+      return res.json().catch(function () { return { ok: false, message: '路由器返回异常' }; }).then(function (data) {
+        data.httpStatus = res.status;
+        return data;
+      });
+    });
+  }
+
+  function showPair(message) {
+    $('controlView').classList.add('hidden');
+    $('pairView').classList.remove('hidden');
+    $('pairMsg').textContent = message || '';
+    $('keyInput').value = '';
+    window.setTimeout(function () { try { $('keyInput').focus(); } catch (e) {} }, 180);
+  }
+  function showControl() {
+    $('pairView').classList.add('hidden');
+    $('controlView').classList.remove('hidden');
+  }
+
+  function render() {
+    var chip = $('statusChip');
+    var ring = $('ringWrap');
+    var btn = $('toggleBtn');
+    var label = $('toggleLabel');
+    var sub = $('toggleSub');
+    var desc = $('descText');
+    var active = running || enabled;
+    ring.classList.toggle('running', !busy && active);
+    ring.classList.toggle('busy', busy);
+    chip.className = 'status-chip ' + (busy ? 'busy' : (running ? 'running' : (enabled ? 'busy' : 'stopped')));
+    $('statusText').textContent = busy ? '正在切换…' : (running ? '运行中' : (enabled ? '启动中…' : '已停止'));
+    btn.disabled = busy;
+    if (busy) {
+      label.textContent = '请稍候';
+      sub.textContent = 'PLEASE WAIT';
+      btn.setAttribute('aria-label', '正在切换');
+    } else if (active) {
+      label.textContent = '一键关闭';
+      sub.textContent = 'TAP TO STOP';
+      btn.setAttribute('aria-label', '一键关闭');
+      desc.textContent = running ? '正在加速 Xbox 下载，点一下可立即停止并让路。' : '已启用，插件尚未就绪；可到 LuCI 查看配置或日志，点按钮可停用。';
+    } else {
+      label.textContent = '一键开启';
+      sub.textContent = 'TAP TO START';
+      btn.setAttribute('aria-label', '一键开启');
+      desc.textContent = '已停止，点上方按钮开启下载加速。';
+    }
+  }
+  function toast(message, kind) {
+    var el = $('toast');
+    el.textContent = message || '';
+    el.className = 'toast' + (kind ? ' ' + kind : '');
+  }
+
+  function refresh(silent) {
+    if (!key) return Promise.resolve(false);
+    return request('status', 'GET').then(function (data) {
+      if (data.httpStatus === 401) {
+        clearKey();
+        showPair('密钥已失效，请重新输入');
+        return false;
+      }
+      if (!data.ok) throw new Error(data.message || '读取状态失败');
+      running = !!data.running;
+      enabled = !!data.enabled;
+      if (!busy) render();
+      if (!silent) {
+        if (data.state === 'unavailable') toast(data.message || '未检测到现成插件', 'error');
+        else toast(data.running ? '状态已同步：运行中' : (data.enabled ? '状态已同步：已启用但尚未就绪' : '状态已同步：已停止'));
+      }
+      return true;
+    }).catch(function (err) {
+      if (!silent) toast(err && err.message ? err.message : '暂时无法连接路由器', 'error');
+      return false;
+    });
+  }
+
+  function startPolling() {
+    window.clearInterval(pollTimer);
+    pollTimer = window.setInterval(function () {
+      if (document.visibilityState === 'visible' && key && !busy) refresh(true);
+    }, 4000);
+  }
+
+  $('connectBtn').addEventListener('click', function () {
+    var v = $('keyInput').value.trim();
+    if (!v) { $('pairMsg').textContent = '请输入访问密钥'; return; }
+    key = v;
+    $('pairMsg').textContent = '';
+    var btn = $('connectBtn');
+    btn.disabled = true;
+    btn.textContent = '连接中…';
+    request('status', 'GET').then(function (data) {
+      btn.disabled = false;
+      btn.textContent = '连接';
+      if (data.httpStatus === 401) {
+        key = '';
+        $('pairMsg').textContent = '密钥不正确，请检查后再试';
+        return;
+      }
+      if (!data.ok) throw new Error(data.message || '连接失败');
+      saveKey(v);
+      running = !!data.running;
+      enabled = !!data.enabled;
+      busy = false;
+      showControl();
+      render();
+      if (data.state === 'unavailable') toast(data.message || '未检测到现成插件', 'error');
+      else toast('已连接', 'ok');
+      startPolling();
+    }).catch(function (err) {
+      btn.disabled = false;
+      btn.textContent = '连接';
+      $('pairMsg').textContent = err && err.message ? err.message : '连接失败，请确认手机和路由器在同一 Wi-Fi';
+    });
+  });
+  $('keyInput').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') $('connectBtn').click();
+  });
+
+  $('toggleBtn').addEventListener('click', function () {
+    if (busy || !key) return;
+    busy = true;
+    toast('');
+    render();
+    request('toggle', 'POST').then(function (data) {
+      busy = false;
+      if (data.httpStatus === 401) {
+        clearKey(); key = ''; showPair('密钥已失效，请重新输入'); return;
+      }
+      running = !!data.running;
+      enabled = !!data.enabled;
+      render();
+      if (data.ok) {
+        toast(running ? '已开启 Xbox 下载加速' : (enabled ? '已启用，正在等待插件就绪' : '已停止并禁用自启，可以开启雷神或 PassWall 了'), 'ok');
+      } else {
+        toast(data.message || '切换失败，请稍后重试', 'error');
+      }
+    }).catch(function () {
+      busy = false;
+      render();
+      toast('切换请求超时，请刷新状态确认', 'error');
+    });
+  });
+
+  $('refreshBtn').addEventListener('click', function () { refresh(false); });
+  $('forgetBtn').addEventListener('click', function () {
+    clearKey(); key = ''; window.clearInterval(pollTimer); showPair('');
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && key && !busy) refresh(true);
+  });
+
+  var initial = storedKey();
+  if (initial) {
+    key = initial;
+    showControl();
+    render();
+    refresh(true).then(function (connected) {
+      if (connected && key) { toast('已连接'); startPolling(); }
+    });
+  } else {
+    showPair('');
+  }
+})();
+</script>
+</body>
+</html>
