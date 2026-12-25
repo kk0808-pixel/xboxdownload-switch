@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 SRC = HERE
 OUT_DIR = HERE / "dist"
 PACKAGE = "xboxdownload-switch"
-VERSION = "1.0.0-2026122506"
+VERSION = "1.0.0-2026122511"
 MTIME = int(time.time())
 
 POSTINST = r"""#!/bin/sh
@@ -33,6 +33,7 @@ fi
 
 chmod 755 /www-xbox-switch/cgi-bin/xboxdl
 chmod 644 /www-xbox-switch/index.html
+chmod 644 /www-xbox-switch/apple-touch-icon.png
 
 LAN_IP=$(ubus call network.interface.lan status 2>/dev/null | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null)
 if [ -z "$LAN_IP" ]; then
@@ -144,14 +145,16 @@ def make_tar(entries: list[tuple[str, str, int, bytes | None]]) -> bytes:
 def main() -> None:
     index = (SRC / "index.html").read_bytes()
     cgi = (SRC / "xboxdl").read_bytes()
+    icon = (SRC / "apple-touch-icon.png").read_bytes()
     data_entries = [
         ("./", "dir", 0o755, None),
         ("./www-xbox-switch", "dir", 0o755, None),
         ("./www-xbox-switch/cgi-bin", "dir", 0o755, None),
         ("./www-xbox-switch/index.html", "file", 0o644, index),
         ("./www-xbox-switch/cgi-bin/xboxdl", "file", 0o755, cgi),
+        ("./www-xbox-switch/apple-touch-icon.png", "file", 0o644, icon),
     ]
-    installed_size = len(index) + len(cgi)
+    installed_size = len(index) + len(cgi) + len(icon)
     control = (
         f"Package: {PACKAGE}\n"
         f"Version: {VERSION}\n"

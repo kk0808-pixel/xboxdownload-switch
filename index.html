@@ -9,6 +9,8 @@
 <meta name="apple-mobile-web-app-title" content="Xbox 开关">
 <meta name="format-detection" content="telephone=no">
 <title>Xbox 下载助手开关</title>
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="/apple-touch-icon.png">
 <style>
 :root {
   color-scheme: dark;
@@ -45,7 +47,7 @@ button { -webkit-appearance: none; appearance: none; }
   width: 38px; height: 38px; border-radius: 12px;
   display: grid; place-items: center;
   background: linear-gradient(145deg, #1ddb78, #0c8e4b);
-  color: #041b10; font-weight: 900; font-size: 21px;
+  color: #fff; font-weight: 900; font-size: 21px;
   box-shadow: 0 8px 24px rgba(18, 201, 105, .25);
 }
 .brand-copy { display: flex; flex-direction: column; gap: 2px; }
@@ -105,6 +107,8 @@ button { -webkit-appearance: none; appearance: none; }
 .status-chip.stopped .dot { background: #81968b; }
 .status-chip.busy { color: #ffd898; background: rgba(255,189,89,.09); border-color: rgba(255,189,89,.2); }
 .status-chip.busy .dot { background: var(--amber); animation: pulse 1s ease-in-out infinite; }
+.status-chip.paused { color: #ffd898; background: rgba(255,189,89,.09); border-color: rgba(255,189,89,.2); }
+.status-chip.paused .dot { background: var(--amber); }
 @keyframes pulse { 0%,100% { opacity: 1; transform: scale(1); } 50% { opacity: .55; transform: scale(.86); } }
 .ring-wrap { position: relative; width: 228px; height: 228px; margin: 24px 0 21px; display: grid; place-items: center; }
 .ring {
@@ -146,6 +150,44 @@ button { -webkit-appearance: none; appearance: none; }
 .toggle .sub { font-size: 11px; opacity: .68; letter-spacing: .4px; }
 .device-name { margin: 0; font-size: 20px; font-weight: 750; letter-spacing: .1px; text-align: center; }
 .device-desc { margin: 7px 0 0; font-size: 13px; line-height: 1.6; color: var(--muted); text-align: center; max-width: 320px; }
+.device-panel {
+  margin-top: 22px; padding-top: 18px; text-align: left;
+  border-top: 1px solid rgba(255,255,255,.07);
+}
+.device-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.device-head strong { font-size: 14px; font-weight: 750; color: var(--text); letter-spacing: .2px; }
+.device-count { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.device-list { display: grid; gap: 8px; }
+.device-row {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+  border-radius: 14px; background: rgba(255,255,255,.035);
+  border: 1px solid rgba(255,255,255,.07);
+  transition: border-color .2s, background .2s, opacity .2s;
+}
+.device-row.paused { opacity: .68; }
+.device-row.busy { opacity: .82; }
+.device-meta { flex: 1; min-width: 0; }
+.device-title { display: block; font-size: 14px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.device-sub { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); font-family: Consolas, "SF Mono", monospace; }
+.device-state { display: block; margin-top: 3px; font-size: 11px; color: var(--muted); }
+.device-row:not(.paused) .device-state.on { color: #7df5b4; }
+.device-toggle { position: relative; flex: 0 0 auto; display: inline-flex; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.device-toggle input { position: absolute; width: 1px; height: 1px; opacity: 0; margin: 0; pointer-events: none; }
+.device-track {
+  width: 48px; height: 28px; border-radius: 999px; display: block; position: relative;
+  background: #263b32; border: 1px solid rgba(255,255,255,.1);
+  transition: background .2s, border-color .2s;
+}
+.device-track::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px;
+  border-radius: 50%; background: #90a79b; box-shadow: 0 2px 6px rgba(0,0,0,.3);
+  transition: transform .2s, background .2s;
+}
+.device-toggle input:checked + .device-track { background: var(--green); border-color: rgba(66,245,150,.48); }
+.device-toggle input:checked + .device-track::after { transform: translateX(20px); background: #f2fff8; }
+.device-toggle input:focus-visible + .device-track { box-shadow: 0 0 0 3px rgba(66,245,150,.24); }
+.device-toggle input:disabled + .device-track { opacity: .6; cursor: wait; }
+.device-empty { font-size: 12px; color: var(--muted); line-height: 1.7; padding: 4px 2px 0; }
 .notice {
   margin-top: 23px; padding: 13px 15px; border-radius: 16px;
   background: rgba(255,255,255,.035); border: 1px solid rgba(255,255,255,.065);
@@ -203,6 +245,14 @@ button { -webkit-appearance: none; appearance: none; }
       <h2 class="device-name">Xbox 下载助手</h2>
       <p id="descText" class="device-desc">已停止，点上方按钮开启下载加速。</p>
     </div>
+    <div class="device-panel" id="devicePanel">
+      <div class="device-head">
+        <strong>设备加速</strong>
+        <span id="deviceCount" class="device-count"></span>
+      </div>
+      <div id="deviceList" class="device-list"></div>
+      <div id="deviceEmpty" class="device-empty hidden">还没有配置加速设备，请先到 LuCI「服务 → Xbox 下载助手 → 设备」添加。</div>
+    </div>
     <div class="notice">
       <strong>使用提示</strong>
       <span class="tips">开启前请先关闭雷神加速和 PassWall；联机游戏前先在这里点一下关闭下载助手。</span>
@@ -223,6 +273,10 @@ button { -webkit-appearance: none; appearance: none; }
   var key = '';
   var running = false;
   var enabled = false;
+  var serviceState = 'stopped';
+  var devices = [];
+  var deviceBusy = {};
+  var lastDeviceSignature = '';
   var busy = false;
   var pollTimer = 0;
   var $ = function (id) { return document.getElementById(id); };
@@ -236,20 +290,37 @@ button { -webkit-appearance: none; appearance: none; }
   function clearKey() {
     try { window.localStorage.removeItem(STORAGE_KEY); } catch (e) {}
   }
-  function request(action, method) {
+  function request(action, method, extra) {
     var opts = {
       method: method || 'GET',
       cache: 'no-store',
       headers: { 'X-Auth-Key': key, 'Accept': 'application/json' }
     };
+    var url = API + '?action=' + encodeURIComponent(action) + '&key=' + encodeURIComponent(key);
+    if (extra) {
+      Object.keys(extra).forEach(function (name) {
+        url += '&' + encodeURIComponent(name) + '=' + encodeURIComponent(extra[name]);
+      });
+    }
     // Pass the LAN access key as a query parameter. Some uhttpd/CGI builds do
     // not export custom HTTP headers, while query parameters always work.
-    return fetch(API + '?action=' + encodeURIComponent(action) + '&key=' + encodeURIComponent(key), opts).then(function (res) {
+    return fetch(url, opts).then(function (res) {
       return res.json().catch(function () { return { ok: false, message: '路由器返回异常' }; }).then(function (data) {
         data.httpStatus = res.status;
         return data;
       });
     });
+  }
+
+  function applyData(data) {
+    running = !!data.running;
+    enabled = !!data.enabled;
+    serviceState = data.state || (running ? 'running' : (enabled ? 'starting' : 'stopped'));
+    if (Array.isArray(data.devices)) devices = data.devices;
+  }
+
+  function hasDeviceBusy() {
+    return Object.keys(deviceBusy).some(function (ip) { return !!deviceBusy[ip]; });
   }
 
   function showPair(message) {
@@ -272,15 +343,22 @@ button { -webkit-appearance: none; appearance: none; }
     var sub = $('toggleSub');
     var desc = $('descText');
     var active = running || enabled;
-    ring.classList.toggle('running', !busy && active);
+    var allPaused = serviceState === 'all_paused';
+    ring.classList.toggle('running', !busy && running);
     ring.classList.toggle('busy', busy);
-    chip.className = 'status-chip ' + (busy ? 'busy' : (running ? 'running' : (enabled ? 'busy' : 'stopped')));
-    $('statusText').textContent = busy ? '正在切换…' : (running ? '运行中' : (enabled ? '启动中…' : '已停止'));
+    var chipClass = busy ? 'busy' : (running ? 'running' : (allPaused ? 'paused' : (enabled ? 'busy' : 'stopped')));
+    chip.className = 'status-chip ' + chipClass;
+    $('statusText').textContent = busy ? '正在切换…' : (running ? '运行中' : (allPaused ? '全部设备已暂停' : (enabled ? '启动中…' : '已停止')));
     btn.disabled = busy;
     if (busy) {
       label.textContent = '请稍候';
       sub.textContent = 'PLEASE WAIT';
       btn.setAttribute('aria-label', '正在切换');
+    } else if (allPaused) {
+      label.textContent = '一键关闭';
+      sub.textContent = 'TAP TO STOP';
+      btn.setAttribute('aria-label', '一键关闭');
+      desc.textContent = '全部设备都已暂停加速。可在下方打开某台设备，或点上方按钮关闭总开关。';
     } else if (active) {
       label.textContent = '一键关闭';
       sub.textContent = 'TAP TO STOP';
@@ -292,6 +370,88 @@ button { -webkit-appearance: none; appearance: none; }
       btn.setAttribute('aria-label', '一键开启');
       desc.textContent = '已停止，点上方按钮开启下载加速。';
     }
+  }
+
+  function renderDevices() {
+    var signature = JSON.stringify([running, enabled, devices, deviceBusy]);
+    if (signature === lastDeviceSignature) return;
+    lastDeviceSignature = signature;
+    var list = $('deviceList');
+    var empty = $('deviceEmpty');
+    list.textContent = '';
+    if (!devices.length) {
+      $('deviceCount').textContent = '';
+      empty.classList.remove('hidden');
+      return;
+    }
+    empty.classList.add('hidden');
+    var onCount = 0;
+    devices.forEach(function (item) {
+      if (!item.paused) onCount++;
+      var pending = !!deviceBusy[item.ip];
+      var row = document.createElement('div');
+      row.className = 'device-row' + (item.paused ? ' paused' : '') + (pending ? ' busy' : '');
+
+      var meta = document.createElement('div');
+      meta.className = 'device-meta';
+      var title = document.createElement('strong');
+      title.className = 'device-title';
+      title.textContent = item.name || item.ip;
+      meta.appendChild(title);
+      if (item.name) {
+        var subline = document.createElement('span');
+        subline.className = 'device-sub';
+        subline.textContent = item.ip;
+        meta.appendChild(subline);
+      }
+      var state = document.createElement('span');
+      state.className = 'device-state' + (!item.paused && running ? ' on' : '');
+      state.textContent = pending ? '正在切换…' : (item.paused ? '已暂停' : (running ? '加速中' : (enabled ? '等待服务就绪' : '总开关已关闭')));
+      meta.appendChild(state);
+      row.appendChild(meta);
+
+      var label = document.createElement('label');
+      label.className = 'device-toggle';
+      var input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = !item.paused;
+      input.disabled = pending;
+      input.setAttribute('aria-label', '设备加速 ' + item.ip);
+      input.addEventListener('change', function () { setDevice(item.ip, input.checked); });
+      var track = document.createElement('span');
+      track.className = 'device-track';
+      label.appendChild(input);
+      label.appendChild(track);
+      row.appendChild(label);
+      list.appendChild(row);
+    });
+    $('deviceCount').textContent = onCount + '/' + devices.length + ' 已开启';
+  }
+
+  function setDevice(ip, wanted) {
+    if (!key || deviceBusy[ip]) return;
+    deviceBusy[ip] = true;
+    toast('');
+    renderDevices();
+    request('device', 'POST', { ip: ip, enable: wanted ? 1 : 0 }).then(function (data) {
+      delete deviceBusy[ip];
+      if (data.httpStatus === 401) {
+        clearKey();
+        key = '';
+        window.clearInterval(pollTimer);
+        showPair('密钥已失效，请重新输入');
+        return;
+      }
+      applyData(data);
+      render();
+      renderDevices();
+      if (data.ok) toast(data.message || (wanted ? '已允许该设备加速' : '已暂停该设备的加速'), 'ok');
+      else toast(data.message || '设备加速切换失败，请稍后重试', 'error');
+    }).catch(function () {
+      delete deviceBusy[ip];
+      renderDevices();
+      toast('切换请求超时，请刷新状态确认', 'error');
+    });
   }
   function toast(message, kind) {
     var el = $('toast');
@@ -308,11 +468,14 @@ button { -webkit-appearance: none; appearance: none; }
         return false;
       }
       if (!data.ok) throw new Error(data.message || '读取状态失败');
-      running = !!data.running;
-      enabled = !!data.enabled;
-      if (!busy) render();
+      if (!busy && !hasDeviceBusy()) {
+        applyData(data);
+        render();
+        renderDevices();
+      }
       if (!silent) {
         if (data.state === 'unavailable') toast(data.message || '未检测到现成插件', 'error');
+        else if (data.state === 'all_paused') toast('状态已同步：全部设备已暂停');
         else toast(data.running ? '状态已同步：运行中' : (data.enabled ? '状态已同步：已启用但尚未就绪' : '状态已同步：已停止'));
       }
       return true;
@@ -325,7 +488,7 @@ button { -webkit-appearance: none; appearance: none; }
   function startPolling() {
     window.clearInterval(pollTimer);
     pollTimer = window.setInterval(function () {
-      if (document.visibilityState === 'visible' && key && !busy) refresh(true);
+      if (document.visibilityState === 'visible' && key && !busy && !hasDeviceBusy()) refresh(true);
     }, 4000);
   }
 
@@ -347,11 +510,11 @@ button { -webkit-appearance: none; appearance: none; }
       }
       if (!data.ok) throw new Error(data.message || '连接失败');
       saveKey(v);
-      running = !!data.running;
-      enabled = !!data.enabled;
+      applyData(data);
       busy = false;
       showControl();
       render();
+      renderDevices();
       if (data.state === 'unavailable') toast(data.message || '未检测到现成插件', 'error');
       else toast('已连接', 'ok');
       startPolling();
@@ -375,9 +538,9 @@ button { -webkit-appearance: none; appearance: none; }
       if (data.httpStatus === 401) {
         clearKey(); key = ''; showPair('密钥已失效，请重新输入'); return;
       }
-      running = !!data.running;
-      enabled = !!data.enabled;
+      applyData(data);
       render();
+      renderDevices();
       if (data.ok) {
         toast(running ? '已开启 Xbox 下载加速' : (enabled ? '已启用，正在等待插件就绪' : '已停止并禁用自启，可以开启雷神或 PassWall 了'), 'ok');
       } else {
@@ -395,7 +558,7 @@ button { -webkit-appearance: none; appearance: none; }
     clearKey(); key = ''; window.clearInterval(pollTimer); showPair('');
   });
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'visible' && key && !busy) refresh(true);
+    if (document.visibilityState === 'visible' && key && !busy && !hasDeviceBusy()) refresh(true);
   });
 
   var initial = storedKey();

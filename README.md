@@ -7,9 +7,11 @@
 ## 功能
 
 - 手机网页大按钮：一键开启 / 一键关闭；
+- 手机页新增「设备加速」开关列表，可逐台暂停／继续加速，对应 LuCI「Xbox 下载助手 → 设备」里的同名开关；
 - 独立访问密钥，随机生成、可自行修改；
 - 默认只监听路由器 LAN IP 的 `18081` 端口，不复用 LuCI、dnsmasq、雷神或 Xbox 下载助手的监听端口；
-- 支持 iPhone「添加到主屏幕」；
+- 支持 iPhone「添加到主屏幕」，180×180 图标沿用最早版本的 X 大小比例，蓝绿色渐变底色铺满，X 为白色；
+- 页面左上角恢复最早版本的 38×38 圆角蓝绿色渐变 X 标记，只把 X 由黑色改成白色；
 - 支持 iPhone 快捷指令：点桌面图标直接切换开关，不打开 LuCI；
 - 关闭时不仅停止服务，还会把现成插件的 `enabled` 设为 `0`，重启路由器后不会自动启动去和 PassWall、雷神 TUN 抢规则；
 - 开启后若 20 秒内服务未就绪，自动停止尝试并回滚 `enabled=0`；
@@ -30,18 +32,18 @@
 从本仓库 Releases 下载最新 IPK，上传到路由器 `/tmp/` 后执行：
 
 ```sh
-opkg install /tmp/xboxdownload-switch_1.0.0-2026122506_all.ipk
+opkg install /tmp/xboxdownload-switch_1.0.0-2026122511_all.ipk
 ```
 
 也可以直接把 IPK 放到 iStoreOS 网页手动安装。
 
-> 本配套包是独立自建工具，不在 iStoreOS 商店索引中，iStore 的“文件记录”可能看不到它；以 `opkg list-installed | grep xboxdownload-switch` 为准。
+> iStore 的“已安装/应用列表”只读取带 iStore 元数据的商店应用。本包是独立离线包，也没有注册 LuCI 菜单，所以不会出现在 iStore 应用列表或 LuCI“服务”菜单里，这不是安装失败。是否装上以 `opkg list-installed | grep xboxdownload-switch` 为准。若路由器上已装过同一版本，再次离线安装不会新增安装记录。
 
 安装时 `postinst` 会：
 
 - 生成 16 位随机访问密钥并保存到 `/etc/xboxswitch.key`（权限 600）；
 - 新建独立 uhttpd 实例 `uhttpd.xboxswitch`；
-- 把管理页面装到 `/www-xbox-switch/`；
+- 把管理页面和主屏幕图标 `apple-touch-icon.png` 装到 `/www-xbox-switch/`；
 - 重启 uhttpd 使配置生效。
 
 不会修改现成 Xbox 下载助手的程序文件，也不会修改雷神或 PassWall 配置。
@@ -94,7 +96,9 @@ cat /etc/xboxswitch.key
    - 灰色“已停止” → 点“一键开启”；
    - 绿色“运行中” → 点“一键关闭”；
    - 黄/橙色“启动中…” → 表示 `enabled=1` 但服务尚未就绪，点按钮可停用并清除自启；
-5. Safari 分享 → 添加到主屏幕，以后从桌面图标进入。
+5. Safari 分享 → 添加到主屏幕，桌面图标是蓝绿色渐变铺满底、白色 X、原始比例大小，以后从桌面图标进入。
+
+> 从旧版本升级后，iOS 可能还缓存着旧图标（之前的网页截图）：先在桌面删除旧图标，再重新“添加到主屏幕”。如果用的是快捷指令图标，那个图标由快捷指令自己的设置决定，需要在快捷指令里单独更换。
 
 网页方式是“打开桌面图标 → 点一次大按钮”。
 
@@ -117,6 +121,19 @@ cat /etc/xboxswitch.key
 - 第一次运行 iOS 可能询问是否允许访问本地网络，请选择允许；
 - 密钥写在该快捷指令的 URL 中，不要把这个快捷指令分享给别人；
 - 改了访问密钥后要同步修改快捷指令 URL。
+
+## 设备加速（逐台开关）
+
+手机页大按钮下方会列出你在现成插件「服务 → Xbox 下载助手 → 设备」里已添加的设备。设备名从路由器 DHCP 租约读取，读不到名字时直接显示 IP。
+
+- 开关**开启**：允许这台设备加速（把 IP 从 `xboxdownload_openwrt.main.paused_devices` 移除）；
+- 开关**关闭**：暂停这台设备的加速（把 IP 写入 `paused_devices`）；
+- 总开关 `enabled=1` 时切换会立即让 `xboxdownload_openwrt` 重启应用，通常几秒内生效；
+- 总开关关闭时，设备开关只保存设置，并提示“总开关开启后生效”；
+- 全部设备都暂停时服务本来就不会运行，页面会显示「全部设备已暂停」，不会误显示成启动中；点上方大按钮可关闭总开关，或在下方打开至少一台设备；
+- 只改设备暂停列表，不会改节点、线路、设备 IP/MAC 或其他设置。
+
+官方版本设备列表里的「暂停加速／继续加速」正是通过这个 `paused_devices` 列表工作，因此手机页和 LuCI 是同一套设置；刷新 LuCI 后状态也会一致。
 
 ## 状态含义
 
@@ -174,13 +191,17 @@ GET|POST  /cgi-bin/xboxdl?action=toggle&key=KEY
 GET|POST  /cgi-bin/xboxdl?action=start&key=KEY
 GET|POST  /cgi-bin/xboxdl?action=stop&key=KEY
 GET|POST  /cgi-bin/xboxdl?action=restart&key=KEY
+GET|POST  /cgi-bin/xboxdl?action=device&ip=192.168.60.60&enable=0&key=KEY
 ```
+
+`action=device` 时 `enable=0` 表示暂停该设备加速，`enable=1` 表示继续／允许加速。IP 必须已在现成插件的设备列表中。
 
 返回 JSON，例如：
 
 ```json
-{"ok":true,"running":true,"enabled":true,"state":"running","service":"xboxdownload_openwrt"}
-{"ok":true,"running":false,"enabled":false,"state":"stopped","service":"xboxdownload_openwrt"}
+{"ok":true,"running":true,"enabled":true,"state":"running","service":"xboxdownload_openwrt","client":"192.168.60.60","paused_devices":"","devices":[{"ip":"192.168.60.60","name":"Xbox","paused":false}]}
+{"ok":true,"running":false,"enabled":false,"state":"stopped","service":"xboxdownload_openwrt","client":"192.168.60.60","paused_devices":"","devices":[{"ip":"192.168.60.60","name":"Xbox","paused":false}]}
+{"ok":true,"running":false,"enabled":true,"state":"all_paused","service":"xboxdownload_openwrt","client":"192.168.60.60","paused_devices":"192.168.60.60","devices":[{"ip":"192.168.60.60","name":"Xbox","paused":true}]}
 ```
 
 - 网页打开后的地址栏不带密钥；网页内部调用接口时使用 `key=` 参数，兼容不导出自定义 HTTP 头的 uhttpd；
@@ -210,13 +231,13 @@ opkg remove xboxdownload-switch
 python3 build_ipk.py
 ```
 
-输出在 `dist/xboxdownload-switch_1.0.0-2026122506_all.ipk`。包结构为 OpenWrt/iStoreOS 使用的 gzip + GNU tar，内含 `debian-binary`、`data.tar.gz`、`control.tar.gz`。
+输出在 `dist/xboxdownload-switch_1.0.0-2026122511_all.ipk`。包结构为 OpenWrt/iStoreOS 使用的 gzip + GNU tar，内含 `debian-binary`、`data.tar.gz`、`control.tar.gz`。
 
 ## 兼容性与验证
 
 - 已在实际 iStoreOS 24.10.8（opkg）上验证现成 Xbox 下载助手的启停流程和 `2504` 手机控制；
-- `2505` 加固 CGI 的 `PATH`/`nft` 路径；`2506` 增加首次升级自动清理残留 `enabled` 状态；
-- 脚本已用 BusyBox `sh -n` 检查，页面 JS 已用 `node --check` 检查，IPK 容器/权限/内容已校验；
+- `2505` 加固 CGI 的 `PATH`/`nft` 路径；`2506` 增加首次升级自动清理残留 `enabled` 状态；`2507` 新增绿色渐变 X 主屏幕图标；`2508` 让页面左上角标记与桌面图标同款；`2509` 图标改成全出血渐变铺满、去掉白边；`2510` 恢复最早版式与尺寸，只把 X 改成白色；`2511` 手机页新增逐设备加速开关；
+- CGI 已用 ShellCheck（busybox 方言）检查无警告，页面 JS 已用 Node 语法检查并通过模拟交互测试，IPK 容器/权限/内容已校验；
 - 不同 OpenWrt 版本的 uhttpd/procd 可能有差异，遇到问题请附 `logread`、`uci show uhttpd.xboxswitch` 和 `opkg list-installed` 输出反馈。
 
 ## 致谢与许可
