@@ -14,34 +14,44 @@
 - 页面左上角恢复最早版本的 38×38 圆角蓝绿色渐变 X 标记，只把 X 由黑色改成白色；
 - 支持 iPhone 快捷指令：点桌面图标直接切换开关，不打开 LuCI；
 - 关闭时不仅停止服务，还会把现成插件的 `enabled` 设为 `0`，重启路由器后不会自动启动去和 PassWall、雷神 TUN 抢规则；
-- 开启后若 20 秒内服务未就绪，自动停止尝试并回滚 `enabled=0`；
-- 安装/升级时自动清理旧测试残留的 `enabled=1` 但服务并未就绪的状态，正常运行中的插件不会被停掉；
+- 由助手验证服务状态，应用失败时由助手回滚；
+- 安装和升级保留助手当前的启用状态和设备配置；
 - 提供 JSON 接口，可给 iOS 快捷指令或其他自动化调用。
 
 ## 前提
 
-1. 路由器是 OpenWrt / iStoreOS，使用 `opkg`，并已有传统 Lua LuCI（或兼容环境）；
+1. 路由器是 OpenWrt、ImmortalWrt 或 iStoreOS，按固件的包管理器选择 APK 或 IPK；
 2. 已安装现成 Xbox 下载助手：
    - `luci-app-xboxdownload-openwrt`（主包）
-   - `luci-app-xboxdownload-openwrt-compat`（旧 Lua LuCI 界面兼容包）
-3. 已安装依赖 `flock`（安装 Xbox 下载助手时 opkg 通常会自动装入）；
+   - 逐台开关需要主插件提供 `set_device_paused`。可用 `ubus -v list xboxdownload_openwrt` 检查。旧版只支持总开关。
+3. 路由器能执行 `flock`。OpenWrt 25.12 的 BusyBox 已提供该命令；
 4. 建议先在 LuCI → 服务 → Xbox 下载助手 里添加 Xbox 固定 IP/MAC、保存并应用，确认现成插件本身能启动。
 
 ## 安装
 
-从本仓库 Releases 下载最新 IPK，上传到路由器 `/tmp/` 后执行：
+将对应安装包上传到路由器的 `/tmp/`。使用 APK 的 OpenWrt 或 ImmortalWrt 如缺少 `curl`，先执行 `apk update && apk add curl`。
+
+### 使用 apk 的固件
+
+本地构建和 GitHub Actions 生成的 APK 未签名。核对来源和 SHA256 后，使用以下命令安装本地包。
 
 ```sh
-opkg install /tmp/xboxdownload-switch_1.0.0-2026122511_all.ipk
+apk add --allow-untrusted /tmp/xboxdownload-switch-1.0.0-r2026122801.apk
+```
+
+### 使用 opkg 的固件
+
+```sh
+opkg install /tmp/xboxdownload-switch_1.0.0-2026122801_all.ipk
 ```
 
 也可以直接把 IPK 放到 iStoreOS 网页手动安装。
 
 > iStore 的“已安装/应用列表”只读取带 iStore 元数据的商店应用。本包是独立离线包，也没有注册 LuCI 菜单，所以不会出现在 iStore 应用列表或 LuCI“服务”菜单里，这不是安装失败。是否装上以 `opkg list-installed | grep xboxdownload-switch` 为准。若路由器上已装过同一版本，再次离线安装不会新增安装记录。
 
-安装时 `postinst` 会：
+两种安装包都会执行以下操作。
 
-- 生成 16 位随机访问密钥并保存到 `/etc/xboxswitch.key`（权限 600）；
+- 首次生成 32 位随机访问密钥并保存到 `/etc/xboxswitch.key`（权限 600）；
 - 新建独立 uhttpd 实例 `uhttpd.xboxswitch`；
 - 把管理页面和主屏幕图标 `apple-touch-icon.png` 装到 `/www-xbox-switch/`；
 - 重启 uhttpd 使配置生效。
@@ -50,7 +60,7 @@ opkg install /tmp/xboxdownload-switch_1.0.0-2026122511_all.ipk
 
 ## 获取访问地址和密钥
 
-安装日志会输出地址和密钥。之后随时可以在 SSH 里查看：
+安装日志会输出访问地址。通过 SSH 查看地址和密钥：
 
 ```sh
 # 手机控制页的监听地址，通常是 路由器LAN_IP:18081
@@ -68,12 +78,12 @@ http://192.168.x.x:18081/
 
 ## 修改 / 重置访问密钥
 
-密钥在路由器本地，随时可改。建议只用大小写字母、数字、下划线，长度 8～32 位，不要有空格或中文。
+密钥在路由器本地，随时可改。建议只用大小写字母、数字、下划线，长度 16～64 位，不要有空格或中文。
 
-例如改成 `MyXboxSwitch_2026`（换成自己的，不要照抄）：
+例如改成 `MyXboxSwitch_2026_example`（换成自己的，不要照抄）：
 
 ```sh
-printf '%s\n' 'MyXboxSwitch_2026' > /etc/xboxswitch.key
+printf '%s\n' 'MyXboxSwitch_2026_example' > /etc/xboxswitch.key
 chmod 600 /etc/xboxswitch.key
 sync
 cat /etc/xboxswitch.key
@@ -82,7 +92,7 @@ cat /etc/xboxswitch.key
 立即生效，不需要重启服务或路由器。修改后：
 
 - 手机/电脑网页已保存的旧密钥会失效：页面底部点“更换密钥”，或等提示密钥失效后重新输入；
-- iPhone 快捷指令里的 `key=` 参数也要同步改成新密钥；
+- iPhone 快捷指令里的 `Authorization` 请求头也要同步改成新密钥；
 - 旧密钥立即不可用。
 
 ## iPhone 使用
@@ -109,18 +119,27 @@ cat /etc/xboxswitch.key
 3. URL 填：
 
    ```text
-   http://路由器LAN_IP:18081/cgi-bin/xboxdl?action=toggle&key=你的访问密钥
+   http://路由器LAN_IP:18081/cgi-bin/xboxdl?action=toggle
    ```
 
-4. 方法用 `GET`，其余默认；
+4. 方法用 `POST`，在「请求头」中添加 `Authorization`，值填 `Bearer 你的访问密钥`，Bearer 后留一个空格；
 5. 可选：添加「显示通知」，内容选上一步的结果；
 6. 命名为 `Xbox开关`，分享 → 添加到主屏幕。
 
 点一下桌面图标就会切换：运行中或已启用就停止并禁用自启；已停止就启用并启动。
 
 - 第一次运行 iOS 可能询问是否允许访问本地网络，请选择允许；
-- 密钥写在该快捷指令的 URL 中，不要把这个快捷指令分享给别人；
-- 改了访问密钥后要同步修改快捷指令 URL。
+- 密钥保存在该快捷指令的请求头中，不要把这个快捷指令分享给别人；
+- 改了访问密钥后要同步修改快捷指令请求头。
+
+## 安卓桌面快捷方式
+
+1. 在 [HTTP Shortcuts](https://github.com/Waboodoo/HTTP-Shortcuts) 中导入 [xbox-shortcuts.json](android/xbox-shortcuts.json)，选择「合并」保留已有快捷方式。
+2. 打开全局变量，将 `xbox_router_ip` 设为路由器的局域网 IPv4 地址，默认是 `192.168.1.1`。只填 IP。
+3. 将 `xbox_switch_key` 设为路由器上 `/etc/xboxswitch.key` 的内容。只填密钥，快捷方式会自动加上 `Bearer`。
+4. 在「Xbox 下载助手」分类里，把「开启 Xbox 加速」和「关闭 Xbox 加速」分别添加到主屏幕。
+
+两条快捷方式分别发送 POST 请求，重复点击同一个图标仍执行同一操作。密钥只在手机上填写，模板中留空。
 
 ## 设备加速（逐台开关）
 
@@ -144,29 +163,11 @@ cat /etc/xboxswitch.key
 | `stopped` | false | false | 已停止且禁用自启 |
 | `unavailable` | - | - | 未检测到现成 Xbox 下载助手插件 |
 
-判断“运行中”与现成插件自身一致：运行实例标记、ready 标记和它的 nftables 链都存在。
+状态来自助手的 `status`。所有设备暂停时为 `all_paused`，DNS 暂停时为 `dns_paused`，启动失败时为 `failed`。
 
 ## 开启 / 关闭到底做了什么
 
-一键开启：
-
-```sh
-uci -q set xboxdownload_openwrt.main.enabled=1
-uci -q commit xboxdownload_openwrt
-/etc/init.d/xboxdownload_openwrt start
-# 等待最多约 20 秒直到 instance/ready 匹配且 nft 链存在；失败则 stop 并回滚 enabled=0
-```
-
-一键关闭：
-
-```sh
-uci -q set xboxdownload_openwrt.main.enabled=0
-uci -q commit xboxdownload_openwrt
-/etc/init.d/xboxdownload_openwrt stop
-# 等待 instance/ready 清除、nft 表移除
-```
-
-`enabled=0` 后重启路由器不会自动启动下载助手，避免和 PassWall、雷神 TUN 同时抢 DNS/转发。
+总开关通过 `configure` 提交 `enabled` 和 `background=1`，逐台操作通过 `set_device_paused` 提交 IP 和暂停标记。面板使用 `configure_status` 等待后台任务完成，再读回状态。即使 DNS 探测暂停了接管，关闭操作也会请求助手停止服务。
 
 ## 和 PassWall、雷神一起用
 
@@ -186,17 +187,17 @@ uci -q commit xboxdownload_openwrt
 ## HTTP 接口
 
 ```text
-GET       /cgi-bin/xboxdl?action=status&key=KEY
-GET|POST  /cgi-bin/xboxdl?action=toggle&key=KEY
-GET|POST  /cgi-bin/xboxdl?action=start&key=KEY
-GET|POST  /cgi-bin/xboxdl?action=stop&key=KEY
-GET|POST  /cgi-bin/xboxdl?action=restart&key=KEY
-GET|POST  /cgi-bin/xboxdl?action=device&ip=192.168.60.60&enable=0&key=KEY
+GET       /cgi-bin/xboxdl?action=status
+POST      /cgi-bin/xboxdl?action=toggle
+POST      /cgi-bin/xboxdl?action=start
+POST      /cgi-bin/xboxdl?action=stop
+POST      /cgi-bin/xboxdl?action=restart
+POST      /cgi-bin/xboxdl?action=device&ip=192.168.60.60&enable=0
 ```
 
 `action=device` 时 `enable=0` 表示暂停该设备加速，`enable=1` 表示继续／允许加速。IP 必须已在现成插件的设备列表中。
 
-返回 JSON，例如：
+所有请求均须携带 `Authorization: Bearer 你的访问密钥`。返回 JSON，例如：
 
 ```json
 {"ok":true,"running":true,"enabled":true,"state":"running","service":"xboxdownload_openwrt","client":"192.168.60.60","paused_devices":"","devices":[{"ip":"192.168.60.60","name":"Xbox","paused":false}]}
@@ -204,9 +205,8 @@ GET|POST  /cgi-bin/xboxdl?action=device&ip=192.168.60.60&enable=0&key=KEY
 {"ok":true,"running":false,"enabled":true,"state":"all_paused","service":"xboxdownload_openwrt","client":"192.168.60.60","paused_devices":"192.168.60.60","devices":[{"ip":"192.168.60.60","name":"Xbox","paused":true}]}
 ```
 
-- 网页打开后的地址栏不带密钥；网页内部调用接口时使用 `key=` 参数，兼容不导出自定义 HTTP 头的 uhttpd；
-- CGI 也接受 `X-Auth-Key` 请求头，但 URL 参数最通用；
-- 返回 HTTP 200 表示请求处理成功；401 表示密钥错误；503 通常表示现成插件/锁文件不可用。
+- GET 仅用于读取状态。旧版带 `key=` 的地址需要更新，建议轮换曾放在网址里的密钥。
+- 200 表示操作成功，401 表示密钥错误，409 表示助手忙或状态已变化，503 表示接口不可用或结果待确认。
 
 ## 安全说明
 
@@ -217,6 +217,8 @@ GET|POST  /cgi-bin/xboxdl?action=device&ip=192.168.60.60&enable=0&key=KEY
 
 ## 卸载
 
+使用 `apk` 的固件执行 `apk del xboxdownload-switch`。使用 `opkg` 的固件执行以下命令。
+
 ```sh
 opkg remove xboxdownload-switch
 ```
@@ -225,15 +227,23 @@ opkg remove xboxdownload-switch
 
 ## 从源码构建
 
-需要 Python 3：
+在 Linux 构建环境中使用 OpenWrt ImageBuilder 自带的主机版 `apk`，以 root 身份打包，确保安装文件的属主为 root。
+
+```sh
+sudo python3 -B build_apk.py /path/to/imagebuilder/staging_dir/host/bin/apk
+```
+
+输出为 `dist/xboxdownload-switch-1.0.0-r2026122801.apk`。GitHub Actions 的「Build OpenWrt APK」也会生成 APK 和 SHA256 校验文件。
+
+构建 IPK 只需要 Python 3。
 
 ```sh
 python3 build_ipk.py
 ```
 
-输出在 `dist/xboxdownload-switch_1.0.0-2026122511_all.ipk`。包结构为 OpenWrt/iStoreOS 使用的 gzip + GNU tar，内含 `debian-binary`、`data.tar.gz`、`control.tar.gz`。
+输出在 `dist/xboxdownload-switch_1.0.0-2026122801_all.ipk`。包结构为 OpenWrt/iStoreOS 使用的 gzip + GNU tar，内含 `debian-binary`、`data.tar.gz`、`control.tar.gz`。
 
-## 兼容性与验证
+## 旧版兼容性与验证
 
 - 已在实际 iStoreOS 24.10.8（opkg）上验证现成 Xbox 下载助手的启停流程和 `2504` 手机控制；
 - `2505` 加固 CGI 的 `PATH`/`nft` 路径；`2506` 增加首次升级自动清理残留 `enabled` 状态；`2507` 新增绿色渐变 X 主屏幕图标；`2508` 让页面左上角标记与桌面图标同款；`2509` 图标改成全出血渐变铺满、去掉白边；`2510` 恢复最早版式与尺寸，只把 X 改成白色；`2511` 手机页新增逐设备加速开关；

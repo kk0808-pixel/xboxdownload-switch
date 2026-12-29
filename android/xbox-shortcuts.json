@@ -1,0 +1,78 @@
+{
+  "version": 90,
+  "compatibilityVersion": 90,
+  "categories": [
+    {
+      "id": "6c9b6208-e155-40cc-a9b1-9845aa7eeadd",
+      "name": "Xbox 下载助手",
+      "shortcuts": [
+        {
+          "id": "05457554-85a1-4e98-8448-20de64b930d3",
+          "name": "开启 Xbox 加速",
+          "method": "POST",
+          "url": "http://{{c636c48a-d3d7-48a1-8b77-d65c9c4f772d}}:18081/cgi-bin/xboxdl?action=start",
+          "headers": [
+            {
+              "key": "Authorization",
+              "value": "Bearer {{f5cc52c2-819d-4c71-b922-bf0611809713}}"
+            }
+          ],
+          "bodyContent": "",
+          "timeout": 90000,
+          "followRedirects": false,
+          "acceptCookies": false,
+          "excludeFromHistory": true,
+          "excludeFromFileSharing": true,
+          "launcherShortcut": true,
+          "responseHandling": {
+            "uiType": "toast",
+            "successOutput": "message",
+            "successMessage": "Xbox 下载助手已开启",
+            "failureOutput": "simple"
+          }
+        },
+        {
+          "id": "2fb55398-9a17-4019-bb6e-c7a2c5d326b2",
+          "name": "关闭 Xbox 加速",
+          "method": "POST",
+          "url": "http://{{c636c48a-d3d7-48a1-8b77-d65c9c4f772d}}:18081/cgi-bin/xboxdl?action=stop",
+          "headers": [
+            {
+              "key": "Authorization",
+              "value": "Bearer {{f5cc52c2-819d-4c71-b922-bf0611809713}}"
+            }
+          ],
+          "bodyContent": "",
+          "timeout": 90000,
+          "followRedirects": false,
+          "acceptCookies": false,
+          "excludeFromHistory": true,
+          "excludeFromFileSharing": true,
+          "launcherShortcut": true,
+          "responseHandling": {
+            "uiType": "toast",
+            "successOutput": "message",
+            "successMessage": "Xbox 下载助手已关闭",
+            "failureOutput": "simple"
+          }
+        }
+      ]
+    }
+  ],
+  "variables": [
+    {
+      "id": "c636c48a-d3d7-48a1-8b77-d65c9c4f772d",
+      "key": "xbox_router_ip",
+      "type": "constant",
+      "value": "192.168.1.1"
+    },
+    {
+      "id": "f5cc52c2-819d-4c71-b922-bf0611809713",
+      "key": "xbox_switch_key",
+      "type": "constant",
+      "value": "",
+      "isSecret": true,
+      "isExcludeValueFromExport": true
+    }
+  ]
+}

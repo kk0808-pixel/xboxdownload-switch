@@ -1,0 +1,49 @@
+name: Build OpenWrt APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths: &package_paths
+      - '.github/workflows/build-apk.yml'
+      - 'build_apk.py'
+      - 'build_ipk.py'
+      - 'index.html'
+      - 'xboxdl'
+      - 'apple-touch-icon.png'
+  pull_request:
+    paths: *package_paths
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and verify the unsigned APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=openwrt-imagebuilder-25.12.6-x86-64.Linux-x86_64.tar.zst
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$archive" "https://downloads.openwrt.org/releases/25.12.6/targets/x86/64/$archive"
+          printf '%s  %s\n' a792e29bd2233cda67a0823030bfb53c0b61fbb3836b2063e88adf89730d563b "$RUNNER_TEMP/$archive" | sha256sum -c -
+          tar --zstd -xf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          apk="$RUNNER_TEMP/${archive%.tar.zst}/staging_dir/host/bin/apk"
+          sh -n xboxdl
+          mkdir -p dist
+          sudo python3 -B build_apk.py "$apk"
+          "$apk" adbdump --allow-untrusted dist/*.apk > "$RUNNER_TEMP/metadata"
+          grep -Fx '  arch: noarch' "$RUNNER_TEMP/metadata"
+          grep -Fx '  name: xboxdownload-switch' "$RUNNER_TEMP/metadata"
+          (cd dist && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xboxdownload-switch-apk
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS
+          if-no-files-found: error

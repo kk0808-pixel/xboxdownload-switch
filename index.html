@@ -294,16 +294,16 @@ button { -webkit-appearance: none; appearance: none; }
     var opts = {
       method: method || 'GET',
       cache: 'no-store',
-      headers: { 'X-Auth-Key': key, 'Accept': 'application/json' }
+      credentials: 'omit',
+      redirect: 'error',
+      headers: { 'Authorization': 'Bearer ' + key, 'Accept': 'application/json' }
     };
-    var url = API + '?action=' + encodeURIComponent(action) + '&key=' + encodeURIComponent(key);
+    var url = API + '?action=' + encodeURIComponent(action);
     if (extra) {
       Object.keys(extra).forEach(function (name) {
         url += '&' + encodeURIComponent(name) + '=' + encodeURIComponent(extra[name]);
       });
     }
-    // Pass the LAN access key as a query parameter. Some uhttpd/CGI builds do
-    // not export custom HTTP headers, while query parameters always work.
     return fetch(url, opts).then(function (res) {
       return res.json().catch(function () { return { ok: false, message: '路由器返回异常' }; }).then(function (data) {
         data.httpStatus = res.status;
@@ -313,6 +313,7 @@ button { -webkit-appearance: none; appearance: none; }
   }
 
   function applyData(data) {
+    if (!data.ok) return;
     running = !!data.running;
     enabled = !!data.enabled;
     serviceState = data.state || (running ? 'running' : (enabled ? 'starting' : 'stopped'));
@@ -348,8 +349,9 @@ button { -webkit-appearance: none; appearance: none; }
     ring.classList.toggle('busy', busy);
     var chipClass = busy ? 'busy' : (running ? 'running' : (allPaused ? 'paused' : (enabled ? 'busy' : 'stopped')));
     chip.className = 'status-chip ' + chipClass;
-    $('statusText').textContent = busy ? '正在切换…' : (running ? '运行中' : (allPaused ? '全部设备已暂停' : (enabled ? '启动中…' : '已停止')));
-    btn.disabled = busy;
+    var waiting = serviceState === 'dns_paused' ? 'DNS 暂停中' : serviceState === 'failed' ? '服务异常' : '启动中…';
+    $('statusText').textContent = busy ? '正在切换…' : (running ? '运行中' : (allPaused ? '全部设备已暂停' : (enabled ? waiting : '已停止')));
+    btn.disabled = busy || hasDeviceBusy();
     if (busy) {
       label.textContent = '请稍候';
       sub.textContent = 'PLEASE WAIT';
@@ -373,7 +375,7 @@ button { -webkit-appearance: none; appearance: none; }
   }
 
   function renderDevices() {
-    var signature = JSON.stringify([running, enabled, devices, deviceBusy]);
+    var signature = JSON.stringify([running, enabled, devices, deviceBusy, busy, serviceState]);
     if (signature === lastDeviceSignature) return;
     lastDeviceSignature = signature;
     var list = $('deviceList');
@@ -405,8 +407,8 @@ button { -webkit-appearance: none; appearance: none; }
         meta.appendChild(subline);
       }
       var state = document.createElement('span');
-      state.className = 'device-state' + (!item.paused && running ? ' on' : '');
-      state.textContent = pending ? '正在切换…' : (item.paused ? '已暂停' : (running ? '加速中' : (enabled ? '等待服务就绪' : '总开关已关闭')));
+      state.className = 'device-state' + (!item.paused && !item.avoided && running ? ' on' : '');
+      state.textContent = pending ? '正在切换…' : (item.paused ? '已暂停' : item.avoided ? '已避让 UU' : (running ? '加速中' : (enabled ? '等待服务就绪' : '总开关已关闭')));
       meta.appendChild(state);
       row.appendChild(meta);
 
@@ -415,7 +417,7 @@ button { -webkit-appearance: none; appearance: none; }
       var input = document.createElement('input');
       input.type = 'checkbox';
       input.checked = !item.paused;
-      input.disabled = pending;
+      input.disabled = busy || hasDeviceBusy();
       input.setAttribute('aria-label', '设备加速 ' + item.ip);
       input.addEventListener('change', function () { setDevice(item.ip, input.checked); });
       var track = document.createElement('span');
@@ -429,8 +431,9 @@ button { -webkit-appearance: none; appearance: none; }
   }
 
   function setDevice(ip, wanted) {
-    if (!key || deviceBusy[ip]) return;
+    if (!key || busy || hasDeviceBusy()) return;
     deviceBusy[ip] = true;
+    render();
     toast('');
     renderDevices();
     request('device', 'POST', { ip: ip, enable: wanted ? 1 : 0 }).then(function (data) {
@@ -445,10 +448,12 @@ button { -webkit-appearance: none; appearance: none; }
       applyData(data);
       render();
       renderDevices();
+      if (!data.ok) refresh(true);
       if (data.ok) toast(data.message || (wanted ? '已允许该设备加速' : '已暂停该设备的加速'), 'ok');
       else toast(data.message || '设备加速切换失败，请稍后重试', 'error');
     }).catch(function () {
       delete deviceBusy[ip];
+      render();
       renderDevices();
       toast('切换请求超时，请刷新状态确认', 'error');
     });
@@ -460,7 +465,7 @@ button { -webkit-appearance: none; appearance: none; }
   }
 
   function refresh(silent) {
-    if (!key) return Promise.resolve(false);
+    if (!key || busy || hasDeviceBusy()) return Promise.resolve(false);
     return request('status', 'GET').then(function (data) {
       if (data.httpStatus === 401) {
         clearKey();
@@ -494,7 +499,7 @@ button { -webkit-appearance: none; appearance: none; }
 
   $('connectBtn').addEventListener('click', function () {
     var v = $('keyInput').value.trim();
-    if (!v) { $('pairMsg').textContent = '请输入访问密钥'; return; }
+    if (!/^[a-zA-Z0-9_]{16,64}$/.test(v)) { $('pairMsg').textContent = '请输入 16 至 64 位访问密钥'; return; }
     key = v;
     $('pairMsg').textContent = '';
     var btn = $('connectBtn');
@@ -529,11 +534,12 @@ button { -webkit-appearance: none; appearance: none; }
   });
 
   $('toggleBtn').addEventListener('click', function () {
-    if (busy || !key) return;
+    if (busy || !key || hasDeviceBusy()) return;
     busy = true;
     toast('');
     render();
-    request('toggle', 'POST').then(function (data) {
+    renderDevices();
+    request(enabled ? 'stop' : 'start', 'POST').then(function (data) {
       busy = false;
       if (data.httpStatus === 401) {
         clearKey(); key = ''; showPair('密钥已失效，请重新输入'); return;
@@ -544,11 +550,13 @@ button { -webkit-appearance: none; appearance: none; }
       if (data.ok) {
         toast(running ? '已开启 Xbox 下载加速' : (enabled ? '已启用，正在等待插件就绪' : '已停止并禁用自启，可以开启雷神或 PassWall 了'), 'ok');
       } else {
+        refresh(true);
         toast(data.message || '切换失败，请稍后重试', 'error');
       }
     }).catch(function () {
       busy = false;
       render();
+      renderDevices();
       toast('切换请求超时，请刷新状态确认', 'error');
     });
   });

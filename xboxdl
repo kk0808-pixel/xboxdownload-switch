@@ -1,333 +1,177 @@
 #!/bin/sh
-# LAN-only one-click switch for Zachery-Liu's Xbox download assistant plugin.
-# This helper only calls the installed /etc/init.d/xboxdownload_openwrt service.
-
-# uhttpd CGI environments can have a minimal PATH; nft lives in /usr/sbin.
+# LAN companion. Only the main plugin may change its settings and service.
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
-
-INIT=/etc/init.d/xboxdownload_openwrt
 KEYFILE=/etc/xboxswitch.key
-RUNDIR=/var/run/xboxdownload_openwrt
 LOCKFILE=/var/lock/xboxswitch.lock
-NFT=/usr/sbin/nft
-UCI_PKG=xboxdownload_openwrt
-UCI_SECTION=main
+OBJECT=xboxdownload_openwrt
 
 respond() {
-	code=$1
-	json=$2
-	case "$code" in
-		200) reason='200 OK' ;;
-		400) reason='400 Bad Request' ;;
-		401) reason='401 Unauthorized' ;;
-		405) reason='405 Method Not Allowed' ;;
-		404) reason='404 Not Found' ;;
-		500) reason='500 Internal Server Error' ;;
-		503) reason='503 Service Unavailable' ;;
-		*) reason='200 OK' ;;
-	esac
-	printf 'Status: %s\r\n' "$reason"
+	printf 'Status: %s\r\n' "$1"
 	printf 'Content-Type: application/json; charset=utf-8\r\n'
-	printf 'Cache-Control: no-store, no-cache, must-revalidate\r\n'
-	printf 'Pragma: no-cache\r\n'
-	printf 'X-Content-Type-Options: nosniff\r\n'
-	printf '\r\n'
-	printf '%s\n' "$json"
+	printf 'Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n'
+	printf 'Referrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\n\r\n'
+	printf '%s\n' "$2"
 	exit 0
 }
 
 fail() {
-	respond "$1" "$2"
+	# Messages are fixed strings, never raw CGI input or router diagnostics.
+	respond "$1" "{\"ok\":false,\"message\":\"$2\"}"
 }
 
-query_get() {
-	name=$1
-	printf '%s' "${QUERY_STRING:-}" | tr '&' '\n' | sed -n "s/^${name}=//p" | head -n 1
+unavailable() {
+	fail '503 Service Unavailable' '无法读取 Xbox 下载助手状态，请检查插件和 RPC 服务'
 }
 
-is_running() {
-	[ -x "$INIT" ] || return 1
-	inst=$(cat "$RUNDIR/instance" 2>/dev/null) || return 1
-	ready=$(cat "$RUNDIR/ready" 2>/dev/null) || return 1
-	[ -n "$inst" ] && [ "$inst" = "$ready" ] || return 1
-	[ -x "$NFT" ] || NFT=nft
-	command -v "$NFT" >/dev/null 2>&1 || return 1
-	"$NFT" list chain ip xboxdownload_openwrt select_xbox >/dev/null 2>&1
-}
-
-is_enabled() {
-	[ "$(uci -q get "$UCI_PKG.$UCI_SECTION.enabled" 2>/dev/null)" = 1 ]
-}
-
-set_enabled() {
-	uci -q set "$UCI_PKG.$UCI_SECTION.enabled=$1" || return 1
-	uci -q commit "$UCI_PKG" || return 1
-}
-
-normalize_ips() {
-	local out='' ip
-	for ip in $(printf '%s' "$1" | tr ',\t\r\n' '    '); do
-		case "$ip" in ''|*[!0-9.]*) continue ;; esac
-		case "$ip" in [0-9]*.[0-9]*.[0-9]*.[0-9]*) ;; *) continue ;; esac
-		case ",$out," in *",$ip,"*) continue ;; esac
-		out="${out:+$out,}$ip"
-	done
-	printf '%s' "$out"
-}
-
-get_clients() {
-	normalize_ips "$(uci -q get "$UCI_PKG.$UCI_SECTION.client" 2>/dev/null)"
-}
-
-get_paused() {
-	normalize_ips "$(uci -q get "$UCI_PKG.$UCI_SECTION.paused_devices" 2>/dev/null)"
-}
-
-all_clients_paused() {
-	local clients paused ip
-	clients=$(get_clients)
-	[ -n "$clients" ] || return 1
-	paused=",$(get_paused),"
-	for ip in $(printf '%s' "$clients" | tr ',' ' '); do
-		case "$paused" in *",$ip,"*) ;; *) return 1 ;; esac
-	done
-	return 0
-}
-
-set_paused() {
-	if [ -n "$1" ]; then
-		uci -q set "$UCI_PKG.$UCI_SECTION.paused_devices=$1" || return 1
-	else
-		uci -q delete "$UCI_PKG.$UCI_SECTION.paused_devices" >/dev/null 2>&1 || true
-	fi
-	uci -q commit "$UCI_PKG" || return 1
-}
-
-device_name() {
-	local name=''
-	if [ -r /tmp/dhcp.leases ]; then
-		name=$(awk -v ip="$1" '$3 == ip && $4 != "*" { print $4; exit }' /tmp/dhcp.leases 2>/dev/null)
-	fi
-	printf '%s' "$name" | LC_ALL=C tr -cd 'A-Za-z0-9_.-'
-}
-
-devices_json() {
-	local clients paused sep ip name paused_flag
-	clients=$(get_clients)
-	paused=",$(get_paused),"
-	printf '['
-	sep=''
-	for ip in $(printf '%s' "$clients" | tr ',' ' '); do
-		name=$(device_name "$ip")
-		paused_flag=false
-		case "$paused" in *",$ip,"*) paused_flag=true ;; esac
-		printf '%s{"ip":"%s","name":"%s","paused":%s}' "$sep" "$ip" "$name" "$paused_flag"
-		sep=','
-	done
-	printf ']'
-}
-
-state_json() {
-	local message="${1:-}" ok="${2:-true}" state running_flag=false enabled_flag=false
-	if is_running; then
-		state=running
-		running_flag=true
-		enabled_flag=true
-	elif is_enabled; then
-		enabled_flag=true
-		if all_clients_paused; then state=all_paused; else state=starting; fi
-	else
-		state=stopped
-	fi
-	printf '{"ok":%s,"running":%s,"enabled":%s,"state":"%s","service":"xboxdownload_openwrt","client":"%s","paused_devices":"%s","devices":%s' \
-		"$ok" "$running_flag" "$enabled_flag" "$state" "$(get_clients)" "$(get_paused)" "$(devices_json)"
-	if [ -n "$message" ]; then
-		printf ',"message":"%s"' "$message"
-	fi
-	printf '}'
-}
-
-wait_running() {
-	limit=$1
-	i=0
-	while [ "$i" -lt "$limit" ]; do
-		is_running && return 0
-		[ -s "$RUNDIR/error" ] && return 1
-		i=$((i + 1))
-		sleep 1
-	done
-	return 1
-}
-
-wait_stopped() {
-	limit=$1
-	i=0
-	while [ "$i" -lt "$limit" ]; do
-		is_running || return 0
-		i=$((i + 1))
-		sleep 1
-	done
-	return 1
-}
-
-apply_pause_state() {
-	if all_clients_paused; then
-		"$INIT" stop >/dev/null 2>&1
-		wait_stopped 15
-	else
-		"$INIT" restart >/dev/null 2>&1
-		wait_running 20
-	fi
-}
-
-action=$(query_get action)
-[ -n "$action" ] || action=status
-
-case "$action" in
-	status|start|stop|toggle|restart|device) ;;
-	*) fail 400 '{"ok":false,"message":"不支持的操作"}' ;;
+case "${HTTP_ORIGIN:-}" in
+	''|"http://$HTTP_HOST"|"https://$HTTP_HOST") ;;
+	*) fail '403 Forbidden' '禁止跨站请求' ;;
 esac
+[ -s "$KEYFILE" ] || fail '503 Service Unavailable' '访问密钥未初始化'
+expected=$(cat "$KEYFILE" 2>/dev/null) || unavailable
+case "$expected" in ''|*[!a-zA-Z0-9_]*) unavailable ;; esac
+[ "${#expected}" -ge 16 ] && [ "${#expected}" -le 64 ] || unavailable
+[ "${HTTP_AUTHORIZATION:-}" = "Bearer $expected" ] || fail '401 Unauthorized' '访问密钥不正确'
+unset expected HTTP_AUTHORIZATION
 
-if [ ! -x "$INIT" ]; then
-	fail 503 '{"ok":false,"running":false,"state":"unavailable","message":"未检测到 Xbox 下载助手插件，请先安装现成插件"}'
-fi
+# Accept only the documented query shapes, without credentials or extra fields.
+query=${QUERY_STRING:-}
+action=${query#action=}
+case "$query" in
+	''|action=status) action=status ;;
+	action=toggle|action=start|action=stop|action=restart) ;;
+	action=device\&ip=*\&enable=[01])
+		action=device
+		ip=${query#action=device&ip=}
+		ip=${ip%&enable=*}
+		case "$ip" in ''|*[!0-9.]*) fail '400 Bad Request' '设备地址无效' ;; esac
+		[ "${#ip}" -le 15 ] || fail '400 Bad Request' '设备地址无效'
+		wanted=${query##*=} ;;
+	*) fail '400 Bad Request' '请求参数无效' ;;
+esac
+case "$action:${REQUEST_METHOD:-}" in
+	status:GET|status:POST|*:POST) ;;
+	*) fail '405 Method Not Allowed' '修改操作请使用 POST' ;;
+esac
+[ -r /usr/share/libubox/jshn.sh ] || unavailable
+. /usr/share/libubox/jshn.sh
 
-supplied=${HTTP_X_AUTH_KEY:-}
-[ -n "$supplied" ] || supplied=$(query_get key)
+read_status() {
+	local reply type field address
+	reply=$(ubus call "$OBJECT" status '{"logs":"none","check_conflict":0}' 2>/dev/null) || unavailable
+	json_load "$reply" || unavailable
+	for field in enabled running; do
+		json_get_type type "$field" && [ "$type" = boolean ] || unavailable
+	done
+	json_get_vars enabled running client paused_devices upstream_state error uu_avoided
+	clients=$(printf '%s' "$client" | tr ' \t\r\n' ',')
+	paused=$(printf '%s' "$paused_devices" | tr ' \t\r\n' ',')
+	case "$clients:$paused" in *[!0-9.,:]*) unavailable ;; esac
+	state=stopped
+	if [ "$running" = 1 ]; then
+		state=running
+	elif [ "$enabled" = 1 ]; then
+		state=all_paused
+		[ -n "$clients" ] || state=starting
+		for address in $(printf '%s' "$clients" | tr ',' ' '); do
+			case ",$paused," in *",$address,"*) ;; *) state=starting ;; esac
+		done
+		if [ "$state" = starting ]; then
+			case "$upstream_state" in unavailable|dns_unavailable) state=dns_paused ;; esac
+			[ -z "$error" ] || state=failed
+		fi
+	fi
+}
 
-if [ ! -r "$KEYFILE" ] || [ ! -s "$KEYFILE" ]; then
-	fail 503 '{"ok":false,"message":"访问密钥未初始化，请重新安装 Xbox 开关"}'
-fi
-expected=$(tr -d '\r\n' < "$KEYFILE" 2>/dev/null)
-supplied=$(printf '%s' "$supplied" | tr -d '\r\n')
-if [ -z "$expected" ] || [ "$supplied" != "$expected" ]; then
-	fail 401 '{"ok":false,"error":"invalid_key","message":"访问密钥不正确"}'
-fi
+send_status() {
+	local address name flag
+	json_init
+	json_add_boolean ok 1
+	json_add_boolean running "$running"
+	json_add_boolean enabled "$enabled"
+	json_add_string state "$state"
+	json_add_string service "$OBJECT"
+	json_add_string client "$clients"
+	json_add_string paused_devices "$paused"
+	json_add_array devices
+	for address in $(printf '%s' "$clients" | tr ',' ' '); do
+		name=$(awk -v ip="$address" '$3 == ip && $4 != "*" { print $4; exit }' /tmp/dhcp.leases 2>/dev/null)
+		flag=0
+		case ",$paused," in *",$address,"*) flag=1 ;; esac
+		json_add_object
+		json_add_string ip "$address"
+		json_add_string name "$name"
+		json_add_boolean paused "$flag"
+		case ",$uu_avoided," in *",$address,"*) json_add_boolean avoided 1 ;; esac
+		json_close_object
+	done
+	json_close_array
+	respond '200 OK' "$(json_dump)"
+}
+
+apply_change() {
+	local reply job attempt=0 pending type
+	reply=$(ubus call "$OBJECT" "$1" "$2" 2>/dev/null) ||
+		fail '503 Service Unavailable' '助手接口不可用，请检查插件版本和服务状态'
+	json_load "$reply" || unavailable
+	json_get_var job job
+	if [ -n "$job" ]; then
+		case "$job" in *[!a-zA-Z0-9]*) unavailable ;; esac
+		[ "${#job}" = 8 ] || unavailable
+		while :; do
+			reply=$(ubus call "$OBJECT" configure_status "{\"job\":\"$job\"}" 2>/dev/null) ||
+				fail '503 Service Unavailable' '暂时无法确认结果，请刷新状态'
+			json_load "$reply" || unavailable
+			json_get_var pending pending
+			[ "$pending" = 1 ] || break
+			[ "$attempt" -lt 65 ] || fail '503 Service Unavailable' '操作仍在处理中，请刷新状态'
+			attempt=$((attempt + 1))
+			sleep 1
+		done
+	fi
+	json_get_type type error && [ "$type" = string ] || unavailable
+	json_get_var error error
+	case "$error" in
+		'') ;;
+		busy) fail '409 Conflict' '助手正在应用其他设置，请稍后重试' ;;
+		paused_devices|client) fail '400 Bad Request' '请先核对助手中的设备列表' ;;
+		rollback|rollback_rules) fail '500 Internal Server Error' '恢复失败，请在 LuCI 检查服务和接管规则' ;;
+		job_lost|apply_pending) fail '503 Service Unavailable' '操作结果待确认，请刷新状态' ;;
+		*) fail '500 Internal Server Error' '应用失败，请在 LuCI 检查配置和日志' ;;
+	esac
+}
 
 if [ "$action" = status ]; then
-	respond 200 "$(state_json)"
+	read_status
+	send_status
 fi
-
-method=${REQUEST_METHOD:-GET}
-case "$method" in
-	GET|POST) ;;
-	*) fail 405 '{"ok":false,"message":"请求方式不支持"}' ;;
-esac
-
-command -v flock >/dev/null 2>&1 || fail 503 '{"ok":false,"message":"缺少 flock，请先完成 Xbox 下载助手安装"}'
-exec 9>"$LOCKFILE" 2>/dev/null || fail 500 '{"ok":false,"message":"无法创建切换锁文件"}'
-flock -w 25 9 || fail 503 '{"ok":false,"message":"另一个切换请求正在进行，请稍后再试"}'
-
-if [ "$action" = device ]; then
-	target_ip=$(query_get ip | tr -d '\r\n ')
-	wanted=$(query_get enable | tr -d '\r\n ')
-	case "$wanted" in 0|1) ;; *) fail 400 "$(state_json '缺少有效的 enable 参数（0=暂停，1=继续加速）' false)" ;; esac
-	clients=$(get_clients)
-	case ",$clients," in
-		*",$target_ip,"*) ;;
-		*) fail 400 "$(state_json '该 IP 不在加速设备列表中，请先在 Xbox 下载助手里添加设备' false)" ;;
-	esac
-	old_paused=$(get_paused)
-	new_paused=''
-	for ip in $(printf '%s' "$old_paused" | tr ',' ' '); do
-		[ "$ip" = "$target_ip" ] && continue
-		case ",$clients," in *",$ip,"*) new_paused="${new_paused:+$new_paused,}$ip" ;; esac
-	done
-	if [ "$wanted" = 0 ]; then
-		new_paused="${new_paused:+$new_paused,}$target_ip"
-	fi
-	if [ "$new_paused" = "$old_paused" ]; then
-		if [ "$wanted" = 0 ]; then
-			respond 200 "$(state_json '该设备已经暂停加速')"
-		else
-			respond 200 "$(state_json '该设备已经允许加速')"
-		fi
-	fi
-	set_paused "$new_paused" || fail 500 "$(state_json '无法保存设备加速设置，请检查 UCI 配置' false)"
-	if [ "$wanted" = 0 ]; then
-		success_msg='已暂停该设备的加速'
-		disabled_msg="$success_msg"
-	else
-		success_msg='已允许该设备加速'
-		disabled_msg="$success_msg，总开关开启后生效"
-	fi
-	if is_enabled; then
-		if apply_pause_state; then
-			if all_clients_paused; then
-				respond 200 "$(state_json "$success_msg，所有设备均已暂停")"
-			fi
-			respond 200 "$(state_json "$success_msg")"
-		else
-			set_paused "$old_paused" >/dev/null 2>&1
-			apply_pause_state >/dev/null 2>&1 || true
-			fail 500 "$(state_json '切换设备加速失败，已恢复原设置；请检查 Xbox 下载助手日志' false)"
-		fi
-	fi
-	respond 200 "$(state_json "$disabled_msg")"
+exec 9>"$LOCKFILE" || unavailable
+flock -n -x 9 || fail '409 Conflict' '另一个切换请求正在进行'
+read_status
+if [ "$action" = toggle ]; then
+	if [ "$enabled" = 1 ]; then action=stop; else action=start; fi
 fi
-
 case "$action" in
-	toggle)
-		if is_running || is_enabled; then action=stop; else action=start; fi
-		;;
-esac
-
-case "$action" in
-	start)
-		if [ -z "$(get_clients)" ]; then
-			fail 400 "$(state_json '还没有添加加速设备，请先到 LuCI 配置并保存 Xbox 设备' false)"
-		fi
-		if all_clients_paused; then
-			fail 400 "$(state_json '所有设备都已暂停加速，请先在下方打开至少一台设备的加速开关' false)"
-		fi
-		if is_running; then
-			set_enabled 1 || fail 500 '{"ok":false,"running":true,"enabled":false,"state":"running","message":"服务在运行，但写入 enabled=1 失败"}'
-			respond 200 '{"ok":true,"running":true,"enabled":true,"state":"running","message":"Xbox 下载助手已经在运行"}'
-		fi
-		set_enabled 1 || fail 500 '{"ok":false,"running":false,"enabled":false,"state":"stopped","message":"无法写入插件 enabled=1，请检查 UCI 配置"}'
-		"$INIT" start >/dev/null 2>&1
-		rc=$?
-		if [ "$rc" -ne 0 ]; then
-			"$INIT" stop >/dev/null 2>&1
-			set_enabled 0 >/dev/null 2>&1
-			fail 500 '{"ok":false,"running":false,"enabled":false,"state":"stopped","message":"启动命令失败，请先到 LuCI 配置并保存 Xbox 设备"}'
-		fi
-		if wait_running 20; then
-			respond 200 '{"ok":true,"running":true,"enabled":true,"state":"running","message":"已开启 Xbox 下载助手"}'
-		else
-			"$INIT" stop >/dev/null 2>&1
-			set_enabled 0 >/dev/null 2>&1
-			fail 500 '{"ok":false,"running":false,"enabled":false,"state":"stopped","message":"启动未就绪，已自动关闭 enabled 防止冲突；请到 LuCI 查看 Xbox 设备配置或日志"}'
-		fi
-		;;
+	device)
+		# The main plugin checks membership under its configuration lock.
+		apply_change set_device_paused "{\"ip\":\"$ip\",\"paused\":$((1 - wanted))}" ;;
+	start|restart)
+		[ -n "$clients" ] || fail '400 Bad Request' '请先在 LuCI 添加加速设备'
+		[ "$state" != all_paused ] || fail '400 Bad Request' '请先恢复至少一台设备'
+		if [ "$action:$running" = start:1 ]; then send_status; fi
+		apply_change configure '{"enabled":1,"background":1}' ;;
 	stop)
-		set_enabled 0 || fail 500 '{"ok":false,"running":true,"enabled":true,"state":"running","message":"无法写入插件 enabled=0，请检查 UCI 配置"}'
-		if ! is_running; then
-			respond 200 '{"ok":true,"running":false,"enabled":false,"state":"stopped","message":"Xbox 下载助手已停用"}'
-		fi
-		"$INIT" stop >/dev/null 2>&1
-		if wait_stopped 15; then
-			respond 200 '{"ok":true,"running":false,"enabled":false,"state":"stopped","message":"已停止并禁用自启，规则已撤下"}'
-		else
-			fail 500 '{"ok":false,"running":true,"enabled":false,"state":"running","message":"enabled 已设为0，但停止未完成，请到 Xbox 下载助手页面确认"}'
-		fi
-		;;
-	restart)
-		if [ -z "$(get_clients)" ]; then
-			fail 400 "$(state_json '还没有添加加速设备，请先到 LuCI 配置并保存 Xbox 设备' false)"
-		fi
-		if all_clients_paused; then
-			fail 400 "$(state_json '所有设备都已暂停加速，请先在下方打开至少一台设备的加速开关' false)"
-		fi
-		set_enabled 1 || fail 500 '{"ok":false,"running":false,"enabled":false,"state":"stopped","message":"无法写入插件 enabled=1，请检查 UCI 配置"}'
-		"$INIT" restart >/dev/null 2>&1
-		if wait_running 20; then
-			respond 200 '{"ok":true,"running":true,"enabled":true,"state":"running","message":"已重启 Xbox 下载助手"}'
-		else
-			"$INIT" stop >/dev/null 2>&1
-			set_enabled 0 >/dev/null 2>&1
-			fail 500 '{"ok":false,"running":false,"enabled":false,"state":"stopped","message":"重启未就绪，已自动关闭 enabled；请检查 Xbox 下载助手日志"}'
-		fi
-		;;
+		# DNS bypass can leave a supervisor alive even when running is false.
+		apply_change configure '{"enabled":0,"background":1}' ;;
+esac
+read_status
+case "$action:$enabled:$running" in
+	stop:0:0|start:1:1|restart:1:1) send_status ;;
+	device:*)
+		case ",$clients," in *",$ip,"*) ;; *) fail '409 Conflict' '设备列表已变化，请刷新' ;; esac
+		case ",$paused," in *",$ip,"*) actual=0 ;; *) actual=1 ;; esac
+		[ "$wanted" = "$actual" ] || fail '409 Conflict' '设备状态发生变化，请刷新后确认'
+		send_status ;;
+	*) fail '409 Conflict' '服务状态发生变化，请刷新后确认' ;;
 esac
